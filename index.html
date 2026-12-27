@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#48b9e8">
+<title>Oku Dikte Oyunu</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#eaf7ff;font-family:Arial,sans-serif}
+body{display:flex;align-items:center;justify-content:center;padding:12px}
+#game{width:min(100%,1200px);position:relative;line-height:0;user-select:none}
+#scene{width:100%;aspect-ratio:16/9;position:relative;overflow:hidden;background:#75d3f2;border-radius:12px;box-shadow:0 8px 28px #17435a35}
+#board{width:100%;height:100%;display:block;object-fit:fill}
+.hit{position:absolute;border:0;background:transparent;cursor:pointer;padding:0;touch-action:manipulation}
+#startHit{left:39%;top:67%;width:22%;height:30%;border-radius:50%}
+.option{top:60%;height:27%;width:30%;border-radius:22px}
+#leftHit{left:6.8%}
+#rightHit{left:60.7%;width:34%}
+#pictureHit{left:27.5%;top:2.5%;width:34%;height:46%;border-radius:8px}
+.hit:focus-visible{outline:5px solid #ffcc33;outline-offset:-5px}
+.option.good{background:rgba(37,190,74,.58);outline:7px solid #22b84a;outline-offset:-7px}
+.option.bad{background:rgba(239,45,45,.58);outline:7px solid #e32626;outline-offset:-7px;animation:blink .22s linear 3}
+@keyframes blink{50%{opacity:.25}}
+#progress{position:absolute;right:1.5%;top:1.5%;padding:8px 13px;border-radius:20px;background:#ffffffd9;color:#4a321f;font:bold clamp(12px,1.7vw,20px) Arial;line-height:1.1;box-shadow:0 2px 6px #0002}
+#message{position:absolute;left:50%;top:43%;transform:translate(-50%,-50%);background:#fff1;border-radius:20px;color:white;font:bold clamp(18px,3vw,34px) Arial;text-shadow:0 2px 4px #000;pointer-events:none;white-space:nowrap}
+#finish{display:none;position:absolute;inset:0;background:#173b58c9;align-items:center;justify-content:center;flex-direction:column;gap:18px;color:white;text-align:center;line-height:1.3;padding:20px}
+#finish h1{font-size:clamp(25px,5vw,52px);margin:0}
+#finish p{font-size:clamp(16px,2.5vw,25px);margin:0}
+#again{border:0;border-radius:18px;padding:13px 28px;background:#ffcf4a;color:#3a260e;font-weight:800;font-size:clamp(17px,2.3vw,24px);cursor:pointer}
+#hint{font:13px Arial;color:#416071;text-align:center;margin-top:8px;line-height:1.3}
+@media(max-width:600px){body{padding:4px}#scene{border-radius:4px}#progress{padding:4px 7px}#hint{font-size:11px}}
+</style>
+</head>
+<body>
+<main id="game">
+ <div id="scene">
+  <img id="board" src="images/1.png" alt="Oku Dikte Oyunu">
+  <button id="startHit" class="hit" aria-label="Oyuna başla"></button>
+  <button id="pictureHit" class="hit" aria-label="Resmi tekrar dinle" hidden></button>
+  <button id="leftHit" class="hit option" aria-label="Sol seçenek" hidden></button>
+  <button id="rightHit" class="hit option" aria-label="Sağ seçenek" hidden></button>
+  <div id="progress" hidden>1 / 42</div>
+  <div id="finish">
+   <h1>Harika! Oyunu tamamladın!</h1>
+   <p>42 sorunun hepsini bitirdin.</p>
+   <button id="again">Yeniden oyna</button>
+  </div>
+ </div>
+ <div id="hint">Resme dokunarak kelimeyi yeniden dinleyebilirsin.</div>
+</main>
+<audio id="questionAudio" preload="auto"></audio>
+<script>
+const answers = ["ot", "on", "nota", "oto", "otel", "olta", "not", "otla", "ton", "tonton", "ek", "leke", "kalk", "kilo", "elek", "kale", "kel", "kelek", "inek", "etiket", "keklik", "toka", "kek", "tekne", "kan", "etek", "ok", "koli", "kol", "tilki", "kanat", "un", "kule", "oku", "okul", "konuk", "kulak", "kukla", "koku", "tutkal", "kutu", "ulu"];
+const correctSides = [1, 1, 1, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 2, 1, 1, 1, 2, 1, 2, 1, 2, 1, 2, 2, 2, 2, 2, 1, 2, 1, 2, 1, 1, 2, 1, 1, 2, 2, 1, 2, 1]; // 1: sol, 2: sağ
+const board = document.getElementById('board');
+const startHit = document.getElementById('startHit');
+const pictureHit = document.getElementById('pictureHit');
+const leftHit = document.getElementById('leftHit');
+const rightHit = document.getElementById('rightHit');
+const progress = document.getElementById('progress');
+const finish = document.getElementById('finish');
+const audio = document.getElementById('questionAudio');
+let current = 0, locked = false, started = false, audioContext;
+
+function playQuestion(){
+  audio.pause();
+  audio.src = `audio/oku-${current+1}.wav`;
+  audio.currentTime = 0;
+  const p = audio.play();
+  if(p && p.catch) p.catch(()=>{});
+}
+function playError(){
+  try{
+    audioContext = audioContext || new (window.AudioContext || window.webkitAudioContext)();
+    if(audioContext.state === 'suspended') audioContext.resume();
+    const osc = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(190, audioContext.currentTime);
+    osc.frequency.setValueAtTime(125, audioContext.currentTime + .12);
+    gain.gain.setValueAtTime(.0001, audioContext.currentTime);
+    gain.gain.exponentialRampToValueAtTime(.16, audioContext.currentTime + .015);
+    gain.gain.exponentialRampToValueAtTime(.0001, audioContext.currentTime + .32);
+    osc.connect(gain); gain.connect(audioContext.destination);
+    osc.start(); osc.stop(audioContext.currentTime + .34);
+  }catch(e){}
+}
+function showQuestion(){
+  if(current >= answers.length){showFinish();return;}
+  locked = false;
+  board.src = `images/${current+2}.png`;
+  startHit.hidden = true;
+  pictureHit.hidden = false;
+  leftHit.hidden = false;
+  rightHit.hidden = false;
+  progress.hidden = false;
+  progress.textContent = `${current+1} / ${answers.length}`;
+  leftHit.className = 'hit option';
+  rightHit.className = 'hit option';
+  playQuestion();
+}
+function choose(side, button){
+  if(!started || locked) return;
+  if(side === correctSides[current]){
+    locked = true;
+    button.classList.add('good');
+    leftHit.disabled = rightHit.disabled = true;
+    window.setTimeout(()=>{
+      current++;
+      leftHit.disabled = rightHit.disabled = false;
+      showQuestion();
+    },1500);
+  }else{
+    button.classList.remove('bad');
+    void button.offsetWidth;
+    button.classList.add('bad');
+    playError();
+    window.setTimeout(()=>button.classList.remove('bad'),750);
+  }
+}
+function showFinish(){
+  audio.pause();
+  pictureHit.hidden = leftHit.hidden = rightHit.hidden = true;
+  progress.hidden = true;
+  finish.style.display = 'flex';
+}
+function startGame(){
+  if(started) return;
+  started = true;
+  current = 0;
+  showQuestion();
+}
+startHit.addEventListener('click',startGame);
+pictureHit.addEventListener('click',playQuestion);
+leftHit.addEventListener('click',()=>choose(1,leftHit));
+rightHit.addEventListener('click',()=>choose(2,rightHit));
+document.getElementById('again').addEventListener('click',()=>{
+  finish.style.display='none';
+  current=0;
+  showQuestion();
+});
+</script>
+</body>
+</html>
